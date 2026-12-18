@@ -26,6 +26,8 @@ def _listing(
     rows: list[tuple[str, str, dt.datetime | None, dt.datetime | None]],
     window: tuple[str, str] | None,
     options: Options | None = None,
+    *,
+    station_list_bounds_hold: bool | None = None,
 ) -> StationsResult:
     """Build a stations listing of (station_id, resolution, start, end) rows, for a window of two dates or none."""
     df = pl.DataFrame(
@@ -43,7 +45,10 @@ def _listing(
         },
     )
     start, end = (None, None) if window is None else (_utc(date) for date in window)
-    request: Any = SimpleNamespace(start=start, end=end, options=options or Options())
+    attrs: dict[str, Any] = {"start": start, "end": end, "options": options or Options()}
+    if station_list_bounds_hold is not None:
+        attrs["station_list_bounds_hold"] = station_list_bounds_hold
+    request: Any = SimpleNamespace(**attrs)
     return StationsResult(request=request, df=df, _df_all=df, _stations_filter=StationsFilter.ALL)
 
 
@@ -110,6 +115,19 @@ def test_a_window_filters_the_rows_of_a_station_by_dataset() -> None:
     listing = core.limit_stations_to_window(_listing(rows, ("2020-05-01", "2020-05-31")))
 
     assert listing.df.get_column("resolution").to_list() == ["daily"]
+
+
+def test_a_window_keeps_late_list_start_when_bounds_do_not_hold() -> None:
+    """When `station_list_bounds_hold` is False, late start timestamps stay listed while ended stations still drop."""
+    rows = [
+        ("open", "hourly", _utc("2000-01-01"), None),
+        ("late_start", "hourly", _utc("2021-01-01"), _utc("2022-01-01")),
+        ("closed", "hourly", _utc("1900-01-01"), _utc("1920-12-31")),
+    ]
+
+    kept = core.limit_stations_to_window(_listing(rows, ("2020-05-01", "2020-05-31"), station_list_bounds_hold=False))
+
+    assert kept.df.get_column("station_id").to_list() == ["open", "late_start"]
 
 
 def test_a_name_defaults_to_the_best_five_in_a_listing_and_the_best_one_in_a_fetch(

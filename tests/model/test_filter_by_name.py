@@ -239,6 +239,70 @@ def test_a_name_is_matched_among_the_stations_with_a_record_in_the_window_of_the
     assert windowed.filter_by_name("Dusseldorf").df.get_column("station_id").to_list() == ["00001"]
 
 
+def test_filter_by_name_keeps_late_list_start_when_bounds_do_not_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Networks with `station_list_bounds_hold = False` skip the start cut while still enforcing the end cut."""
+    _serve_with_records(monkeypatch, _WINDOWED)
+    monkeypatch.setattr(DwdObservationRequest, "station_list_bounds_hold", False)
+    request = DwdObservationRequest(
+        parameters=("daily", "climate_summary"), start="2020-05-01", end="2020-05-03", settings=Settings()
+    )
+
+    result = request.filter_by_name("Dusseldorf", rank=10)
+
+    assert result.df.get_column("station_id").to_list() == ["00001", "00003", "00004"]
+    assert "00002" not in result.df.get_column("station_id").to_list()
+
+
+def test_eccc_window_before_hourly_list_start_keeps_station_in_listing_and_name_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ECCC's late HLY_FIRST_DATE keeps the station in both listing and name search, while ended stations drop."""
+    import json  # noqa: PLC0415
+    from io import BytesIO  # noqa: PLC0415
+
+    from wetterdienst.provider.eccc.observation import EcccObservationRequest  # noqa: PLC0415
+    from wetterdienst.provider.eccc.observation import api as eccc_api  # noqa: PLC0415
+    from wetterdienst.ui.core import limit_stations_to_window  # noqa: PLC0415
+    from wetterdienst.util.network import File  # noqa: PLC0415
+
+    features = [
+        {
+            "type": "Feature",
+            "properties": {
+                "STN_ID": 925,
+                "STATION_NAME": "WHITE ROCK CAMPBELL SCIENTIFIC",
+                "PROV_STATE_TERR_CODE": "BC",
+                "TIMEZONE": "PST",
+                "ELEVATION": "13.00",
+                "HLY_FIRST_DATE": "1994-02-01 00:00:00",
+                "HLY_LAST_DATE": "2026-10-11 12:30:11",
+            },
+            "geometry": {"type": "Point", "coordinates": [-122.783889, 49.018056]},
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "STN_ID": 926,
+                "STATION_NAME": "WHITE ROCK CLOSED",
+                "PROV_STATE_TERR_CODE": "BC",
+                "TIMEZONE": "PST",
+                "ELEVATION": "13.00",
+                "HLY_FIRST_DATE": "1950-01-01 00:00:00",
+                "HLY_LAST_DATE": "1985-01-01 00:00:00",
+            },
+            "geometry": {"type": "Point", "coordinates": [-122.783889, 49.018056]},
+        },
+    ]
+    body = json.dumps({"features": features}).encode()
+    monkeypatch.setattr(
+        eccc_api, "download_file", lambda **kwargs: File(url=kwargs["url"], content=BytesIO(body), status=200)
+    )
+    request = EcccObservationRequest(parameters=[("hourly", "data")], start="1990-01-01", end="1990-01-05")
+
+    assert limit_stations_to_window(request.all()).df.get_column("station_id").to_list() == ["925"]
+    assert request.filter_by_name("WHITE ROCK", rank=5).df.get_column("station_id").to_list() == ["925"]
+
+
 def test_the_window_is_applied_to_a_df_all_that_is_passed_as_well(monkeypatch: pytest.MonkeyPatch) -> None:
     """The result does not depend on how the frame was obtained: a frame the window was applied to is left as it is."""
     from wetterdienst.model.request import limit_to_window  # noqa: PLC0415

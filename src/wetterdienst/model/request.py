@@ -121,16 +121,20 @@ def limit_to_window(
     start: dt.datetime | None,
     end: dt.datetime | None,
     end_buffer_days: int | None = None,
+    *,
+    check_start: bool = True,
 ) -> pl.DataFrame:
     """Keep the rows of a station list whose record overlaps the window.
 
-    A row is left out when its `start_timestamp` is after the window, which is a historical fact, or its
-    `end_timestamp` is before the window by more than the buffer, which is the one thing the index cannot
-    state exactly for a station that is still reporting (see `TimeseriesValues._begins_after_window`). The
-    start is compared exactly, as the index publishes the first day with a reading: of DWD's stations with
-    the latest starts, the first reading of every one was on its `start_timestamp`, at daily, hourly and
-    monthly resolution. A bound the provider does not publish states nothing either way, so the row is kept.
-    Without a window (no `start` or no `end`) the list is returned as it is.
+    A row is left out when `check_start` is true and its `start_timestamp` is after the window, which
+    is a historical fact (opted out by networks with `station_list_bounds_hold = False`, where the list
+    start is after the first value of most stations), or its `end_timestamp` is before the window by
+    more than the buffer, which is the one thing the index cannot state exactly for a station that is
+    still reporting (see `TimeseriesValues._begins_after_window`). The start is compared exactly, as
+    the index publishes the first day with a reading: of DWD's stations with the latest starts, the
+    first reading of every one was on its `start_timestamp`, at daily, hourly and monthly resolution.
+    A bound the provider does not publish states nothing either way, so the row is kept. Without a
+    window (no `start` or no `end`) the list is returned as it is.
 
     The buffer is `end_buffer_days` for every resolution, `0` comparing the end exactly. Where it is None,
     the default of the resolution applies: two days, 62 for monthly and 732 for annual (`_END_LAG`).
@@ -146,6 +150,8 @@ def limit_to_window(
     else:
         buffer = pl.lit(dt.timedelta(days=end_buffer_days), dtype=pl.Duration("us"))
     ends_in_time = pl.col("end_timestamp").is_null() | (pl.col("end_timestamp") + buffer >= start)
+    if not check_start:
+        return df.filter(ends_in_time)
     begins_in_time = pl.col("start_timestamp").is_null() | (pl.col("start_timestamp") <= end)
     return df.filter(ends_in_time & begins_in_time)
 
@@ -1078,6 +1084,7 @@ class TimeseriesRequest:
             cast("dt.datetime | None", self.start),
             cast("dt.datetime | None", self.end),
             cast("Options", self.options).station_window_end_buffer,
+            check_start=self.station_list_bounds_hold,
         )
 
     def all(self) -> StationsResult:
@@ -1471,6 +1478,7 @@ class TimeseriesRequest:
             cast("dt.datetime | None", self.start),
             cast("dt.datetime | None", self.end),
             cast("Options", self.options).station_window_end_buffer,
+            check_start=self.station_list_bounds_hold,
         )
 
         # WRatio (rapidfuzz's weighted composite of ratio/partial/token-sort/token-set with

@@ -3419,7 +3419,13 @@ def limit_stations_to_window(stations: StationsResult) -> StationsResult:
     """
     return replace(
         stations,
-        df=limit_to_window(stations.df, stations.start, stations.end, stations.options.station_window_end_buffer),
+        df=limit_to_window(
+            stations.df,
+            stations.start,
+            stations.end,
+            stations.options.station_window_end_buffer,
+            check_start=getattr(stations.request, "station_list_bounds_hold", True),
+        ),
     )
 
 
